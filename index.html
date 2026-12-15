@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C SPIN — Cの中のボールを落とさず何回回せる？</title>
+<meta name="description" content="C字の中のボールを落とさないように回し続けるゲーム。穴の大きさも速さもランダムに変わる。ブラウザだけ・登録不要・無料。">
+<meta property="og:title" content="C SPIN — Don't drop the ball">
+<meta property="og:description" content="Spin the C, keep the ball inside. The gap and speed change at random. How many spins can you survive?">
+<meta property="og:type" content="website">
+<style>
+  :root{
+    --bg:#0b1020; --panel:#151b33; --text:#f4f6ff; --muted:#b9c2e8;
+    --accent:#ffd166; --accent2:#4cc9f0; --danger:#ff5d73; --btn:#232c52;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Hiragino Sans","Noto Sans JP",sans-serif}
+  body{min-height:100dvh;display:flex;flex-direction:column;align-items:center;overflow-x:hidden}
+  header{width:100%;max-width:560px;display:flex;align-items:center;justify-content:space-between;
+    padding:10px 14px;gap:8px}
+  h1{font-size:22px;margin:0;letter-spacing:.04em}
+  h1 .c{color:var(--accent)}
+  .lang-btn{min-height:44px;min-width:44px;padding:8px 14px;border-radius:999px;border:2px solid var(--accent2);
+    background:var(--btn);color:var(--text);font-size:15px;font-weight:700;cursor:pointer}
+  .lang-btn:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  #hud{width:100%;max-width:560px;display:flex;justify-content:space-between;align-items:flex-end;
+    padding:2px 18px 6px;gap:8px}
+  #score-wrap{text-align:left}
+  #score{font-size:52px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+  #score small{font-size:18px;color:var(--muted);font-weight:700}
+  #best{color:var(--muted);font-size:15px;font-weight:600}
+  #best b{color:var(--accent)}
+  #hint{color:var(--muted);font-size:14px;text-align:right;max-width:46%}
+  #stage{position:relative;width:min(96vw,540px);aspect-ratio:1/1}
+  canvas{width:100%;height:100%;display:block;touch-action:none;border-radius:18px;
+    background:radial-gradient(circle at 50% 42%,#1a2247 0%,#0e1430 62%,#0b1020 100%);
+    cursor:grab}
+  canvas:active{cursor:grabbing}
+  #banner{position:absolute;left:50%;top:12px;transform:translateX(-50%);white-space:nowrap;
+    background:rgba(11,16,32,.88);border:2px solid var(--accent);color:var(--accent);
+    font-weight:800;font-size:17px;padding:8px 16px;border-radius:999px;opacity:0;pointer-events:none;
+    transition:opacity .18s ease}
+  #banner.show{opacity:1}
+  #banner.warn{border-color:var(--danger);color:#ffb3bc}
+  #result{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;
+    gap:10px;background:rgba(8,11,24,.72);border-radius:18px;text-align:center;padding:16px}
+  #result.show{display:flex}
+  #result .big{font-size:30px;font-weight:800}
+  #result .num{font-size:64px;font-weight:800;color:var(--accent);line-height:1}
+  #result .sub{color:var(--muted);font-size:16px;font-weight:600}
+  .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  .btn{min-height:48px;padding:10px 22px;border-radius:999px;border:none;font-size:17px;font-weight:800;cursor:pointer}
+  .btn.primary{background:var(--accent);color:#231a00}
+  .btn.ghost{background:var(--btn);color:var(--text);border:2px solid var(--accent2)}
+  footer{max-width:560px;padding:10px 16px 20px;color:var(--muted);font-size:13px;text-align:center}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  @media (prefers-reduced-motion: reduce){
+    #banner{transition:none}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="c">C</span> SPIN</h1>
+  <button class="lang-btn" id="langBtn" type="button" aria-label="Switch language / 言語切替">EN</button>
+</header>
+
+<div id="hud">
+  <div id="score-wrap">
+    <div id="score" aria-live="off">0.0<small id="scoreUnit"> 回転</small></div>
+    <div id="best"></div>
+  </div>
+  <div id="hint"></div>
+</div>
+
+<div id="stage">
+  <canvas id="game" width="720" height="720" role="img"
+    aria-label="C字の中のボールを落とさないように回すゲーム画面。ドラッグでC字を回転させます。"></canvas>
+  <div id="banner" role="status" aria-live="polite"></div>
+  <div id="result" role="dialog" aria-modal="false" aria-labelledby="resultTitle">
+    <div class="big" id="resultTitle"></div>
+    <div class="num" id="resultNum">0.0</div>
+    <div class="sub" id="resultSub"></div>
+    <div class="row">
+      <button class="btn primary" id="retryBtn" type="button"></button>
+      <button class="btn ghost" id="shareBtn" type="button"></button>
+    </div>
+  </div>
+</div>
+
+<footer id="foot"></footer>
+<p class="sr-only" id="liveScore" aria-live="polite"></p>
+
+<script>
+"use strict";
+/*CORE_START*/
+// Pure physics core (also unit-tested in Node).
+function normAngle(a){ while(a>Math.PI)a-=2*Math.PI; while(a<=-Math.PI)a+=2*Math.PI; return a; }
+// state: {x,y,vx,vy} ball (px, center-origin coords), ring: {R, br, theta, omega, gapHalf}
+// theta = angle of gap center. Returns true if ball escaped through the gap.
+function stepBall(s, ring, gravity, dt){
+  s.vy += gravity*dt;
+  s.x += s.vx*dt; s.y += s.vy*dt;
+  var d = Math.hypot(s.x, s.y);
+  if(d < 1e-6) return false;
+  var ang = Math.atan2(s.y, s.x);
+  var diff = Math.abs(normAngle(ang - ring.theta));
+  var inner = ring.R - ring.br;
+  var escaped = false;
+  if(diff > ring.gapHalf){
+    // wall present at this angle
+    if(d > inner){
+      var nx = s.x/d, ny = s.y/d;
+      s.x = nx*inner; s.y = ny*inner;
+      var vr = s.vx*nx + s.vy*ny;
+      if(vr > 0){ var e = 0.35; s.vx -= (1+e)*vr*nx; s.vy -= (1+e)*vr*ny; }
+      // friction with rotating wall surface (time-based, substep-safe)
+      var tx = -ny, ty = nx;
+      var wallVt = ring.omega * inner;
+      var vt = s.vx*tx + s.vy*ty;
+      var k = Math.min(1, dt*7);
+      s.vx += tx*(wallVt - vt)*k; s.vy += ty*(wallVt - vt)*k;
+    }
+  } else if(d > ring.R + ring.br*0.4){
+    escaped = true;
+  }
+  // gap edge caps (physical tips)
+  for(var i=-1;i<=1;i+=2){
+    var ca = ring.theta + i*ring.gapHalf;
+    var cx = Math.cos(ca)*ring.R, cy = Math.sin(ca)*ring.R;
+    var dx = s.x-cx, dy = s.y-cy;
+    var cd = Math.hypot(dx,dy), minD = ring.br + ring.thick/2;
+    if(cd > 1e-6 && cd < minD){
+      var ux = dx/cd, uy = dy/cd;
+      s.x = cx + ux*minD; s.y = cy + uy*minD;
+      var vn = s.vx*ux + s.vy*uy;
+      if(vn < 0){ s.vx -= 1.5*vn*ux; s.vy -= 1.5*vn*uy; }
+    }
+  }
+  // speed cap (anti-tunneling)
+  var sp = Math.hypot(s.vx, s.vy), maxSp = 2600;
+  if(sp > maxSp){ s.vx *= maxSp/sp; s.vy *= maxSp/sp; }
+  return escaped;
+}
+/*CORE_END*/
+
+var I18N = {
+  ja: {
+    unit:" 回転", best:"ベスト", hint:"ドラッグでCを回して、ボールを落とすな！",
+    foot:"ブラウザだけ・登録不要・無料。データは端末の中だけ。",
+    dropped:"落ちた！", spins:"回転", newBest:"自己ベスト更新！",
+    retry:"もう一回", share:"結果をシェア", copied:"コピーしました",
+    gapBig:"⚠ 穴が大きくなる！", gapSmall:"穴が小さくなる", speedUp:"⚠ 重力が強くなる！",
+    speedDown:"重力が弱くなる", shareText:function(n){return "C SPINで "+n+" 回転生き残った！Cの中のボールを落とさず何回回せる？";}
+  },
+  en: {
+    unit:" spins", best:"Best", hint:"Drag to spin the C. Don't drop the ball!",
+    foot:"Browser-only, no sign-up, free. Data stays on your device.",
+    dropped:"It fell!", spins:"spins", newBest:"New best!",
+    retry:"Retry", share:"Share result", copied:"Copied!",
+    gapBig:"⚠ The gap gets bigger!", gapSmall:"The gap shrinks", speedUp:"⚠ Gravity gets stronger!",
+    speedDown:"Gravity eases off", shareText:function(n){return "I survived "+n+" spins in C SPIN! How many spins can you keep the ball inside the C?";}
+  }
+};
+
+var canvas = document.getElementById("game");
+var ctx = canvas.getContext("2d");
+var W = 720, CX = W/2, CY = W/2;
+var R = 240, THICK = 34, BR = 34;
+var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+var lang = localStorage.getItem("cspin-lang") ||
+  ((navigator.language||"ja").toLowerCase().indexOf("ja")===0 ? "ja" : "en");
+var best = parseFloat(localStorage.getItem("cspin-best")||"0") || 0;
+
+var ball, ring, gravity, totalRot, playing, escaped, fallT, shake;
+var gapTarget, gravTarget, nextEventAt, pendingEvent, bannerTimer;
+var trail = [];
+
+function reset(){
+  ball = {x:0, y:R-BR-2, vx:0, vy:0};
+  ring = {R:R, br:BR, thick:THICK, theta:-Math.PI/2, omega:0, gapHalf:0.42};
+  gravity = 1500; gravTarget = 1500; gapTarget = 0.42;
+  totalRot = 0; playing = true; escaped = false; fallT = 0; shake = 0;
+  elapsed = 0;
+  nextEventAt = 7 + Math.random()*5; pendingEvent = null;
+  trail = [];
+  document.getElementById("result").classList.remove("show");
+  hideBanner();
+  updateHud();
+}
+
+function t(){ return I18N[lang]; }
+function spins(){ return totalRot/(2*Math.PI); }
+
+function applyLang(){
+  document.documentElement.lang = lang;
+  document.getElementById("langBtn").textContent = lang==="ja" ? "EN" : "日本語";
+  document.getElementById("scoreUnit").textContent = t().unit;
+  document.getElementById("hint").textContent = t().hint;
+  document.getElementById("foot").textContent = t().foot;
+  document.getElementById("retryBtn").textContent = t().retry;
+  document.getElementById("shareBtn").textContent = t().share;
+  updateHud();
+}
+function updateHud(){
+  document.getElementById("score").firstChild.textContent = spins().toFixed(1);
+  document.getElementById("best").innerHTML = t().best + " <b>" + best.toFixed(1) + "</b>" + t().unit;
+}
+
+var bannerEl = document.getElementById("banner");
+function showBanner(msg, warn, ms){
+  bannerEl.textContent = msg;
+  bannerEl.className = "show" + (warn ? " warn" : "");
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(hideBanner, ms||2200);
+}
+function hideBanner(){ bannerEl.className = ""; }
+
+// Random events: announced 2s before they take effect.
+var elapsed = 0;
+function scheduleEvents(dt){
+  if(!playing || escaped) return;
+  elapsed += dt;
+  if(pendingEvent && elapsed >= pendingEvent.at){
+    if(pendingEvent.type==="gap") gapTarget = pendingEvent.value;
+    else gravTarget = pendingEvent.value;
+    pendingEvent = null;
+    nextEventAt = elapsed + 8 + Math.random()*6;
+  } else if(!pendingEvent && elapsed >= nextEventAt){
+    var kind = Math.random();
+    if(kind < 0.55){
+      var bigger = Math.random() < 0.62;
+      var v = bigger ? Math.min(0.85, gapTarget + 0.18 + Math.random()*0.22)
+                     : Math.max(0.30, gapTarget - 0.15 - Math.random()*0.15);
+      pendingEvent = {type:"gap", value:v, at:elapsed+2};
+      showBanner(bigger ? t().gapBig : t().gapSmall, bigger, 2000);
+    } else {
+      var up = Math.random() < 0.6;
+      var g = up ? Math.min(2600, gravTarget + 450 + Math.random()*450)
+                 : Math.max(1000, gravTarget - 400 - Math.random()*300);
+      pendingEvent = {type:"grav", value:g, at:elapsed+2};
+      showBanner(up ? t().speedUp : t().speedDown, up, 2000);
+    }
+  }
+  // smooth transitions (no sudden jumps)
+  ring.gapHalf += (gapTarget - ring.gapHalf) * Math.min(1, dt*1.6);
+  gravity += (gravTarget - gravity) * Math.min(1, dt*1.6);
+}
+
+// Input: drag to rotate
+var dragging = false, lastPointerAngle = 0, keys = {};
+function pointerAngle(e){
+  var r = canvas.getBoundingClientRect();
+  var x = (e.clientX - r.left) / r.width * W - CX;
+  var y = (e.clientY - r.top) / r.height * W - CY;
+  return Math.atan2(y, x);
+}
+canvas.addEventListener("pointerdown", function(e){
+  dragging = true; lastPointerAngle = pointerAngle(e);
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener("pointermove", function(e){
+  if(!dragging || !playing) return;
+  var a = pointerAngle(e);
+  var d = normAngle(a - lastPointerAngle);
+  lastPointerAngle = a;
+  rotateBy(d);
+});
+function endDrag(){ dragging = false; }
+canvas.addEventListener("pointerup", endDrag);
+canvas.addEventListener("pointercancel", endDrag);
+window.addEventListener("keydown", function(e){
+  if(e.key==="ArrowLeft"||e.key==="ArrowRight"){ keys[e.key]=true; e.preventDefault(); }
+  if((e.key===" "||e.key==="Enter") && !playing){ reset(); }
+});
+window.addEventListener("keyup", function(e){ keys[e.key]=false; });
+
+var omegaSmooth = 0;
+function rotateBy(d){
+  if(escaped) return;
+  ring.theta = normAngle(ring.theta + d);
+  totalRot += Math.abs(d);
+}
+
+function gameOver(){
+  playing = false;
+  var n = spins();
+  var isBest = n > best;
+  if(isBest){ best = n; localStorage.setItem("cspin-best", String(best)); }
+  document.getElementById("resultTitle").textContent = t().dropped;
+  document.getElementById("resultNum").textContent = n.toFixed(1);
+  document.getElementById("resultSub").textContent =
+    (isBest && n>0 ? t().newBest + " " : "") + t().best + " " + best.toFixed(1) + " " + t().spins;
+  document.getElementById("result").classList.add("show");
+  document.getElementById("liveScore").textContent = t().dropped + " " + n.toFixed(1) + " " + t().spins;
+  updateHud();
+}
+
+document.getElementById("retryBtn").addEventListener("click", reset);
+document.getElementById("shareBtn").addEventListener("click", function(){
+  var text = t().shareText(spins().toFixed(1));
+  var url = location.href.split("#")[0];
+  if(navigator.share){ navigator.share({title:"C SPIN", text:text, url:url}).catch(function(){}); }
+  else if(navigator.clipboard){
+    navigator.clipboard.writeText(text + " " + url).then(function(){ showBanner(t().copied, false, 1600); });
+  }
+});
+document.getElementById("langBtn").addEventListener("click", function(){
+  lang = lang==="ja" ? "en" : "ja";
+  localStorage.setItem("cspin-lang", lang);
+  applyLang();
+});
+
+function draw(){
+  ctx.clearRect(0,0,W,W);
+  ctx.save();
+  if(shake>0 && !reduced){
+    ctx.translate((Math.random()-0.5)*shake, (Math.random()-0.5)*shake);
+  }
+  ctx.translate(CX, CY);
+  // guide circle
+  ctx.beginPath(); ctx.arc(0,0,R,0,2*Math.PI);
+  ctx.strokeStyle = "rgba(140,160,255,0.14)"; ctx.lineWidth = 2; ctx.stroke();
+  // gap danger arc
+  ctx.beginPath();
+  ctx.arc(0,0,R, ring.theta-ring.gapHalf, ring.theta+ring.gapHalf);
+  ctx.strokeStyle = "rgba(255,93,115,0.55)"; ctx.lineWidth = 6; ctx.stroke();
+  // C arc
+  ctx.beginPath();
+  ctx.arc(0,0,R, ring.theta+ring.gapHalf, ring.theta-ring.gapHalf+2*Math.PI);
+  ctx.strokeStyle = "#ffd166"; ctx.lineWidth = THICK; ctx.lineCap = "round";
+  ctx.shadowColor = "rgba(255,209,102,0.45)"; ctx.shadowBlur = 18;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  // trail
+  if(!reduced){
+    for(var i=0;i<trail.length;i++){
+      var p = trail[i], a = i/trail.length;
+      ctx.beginPath(); ctx.arc(p.x,p.y,BR*a*0.8,0,2*Math.PI);
+      ctx.fillStyle = "rgba(76,201,240,"+(a*0.25)+")"; ctx.fill();
+    }
+  }
+  // ball
+  var grad = ctx.createRadialGradient(ball.x-BR*0.35, ball.y-BR*0.35, BR*0.15, ball.x, ball.y, BR);
+  grad.addColorStop(0, "#ffffff"); grad.addColorStop(0.35, "#9be7ff"); grad.addColorStop(1, "#1d7fd1");
+  ctx.beginPath(); ctx.arc(ball.x, ball.y, BR, 0, 2*Math.PI);
+  ctx.fillStyle = grad; ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 2; ctx.stroke();
+  ctx.restore();
+}
+
+var lastTs = null;
+function frame(ts){
+  requestAnimationFrame(frame);
+  if(lastTs===null) lastTs = ts;
+  var dt = Math.min(0.033, (ts-lastTs)/1000);
+  lastTs = ts;
+  if(playing){
+    var keyRot = 0;
+    if(keys["ArrowLeft"]) keyRot -= 2.6*dt;
+    if(keys["ArrowRight"]) keyRot += 2.6*dt;
+    if(keyRot) rotateBy(keyRot);
+    scheduleEvents(dt);
+    // angular velocity estimate for wall friction
+    omegaSmooth *= 0.85;
+    ring.omega = omegaSmooth;
+    var sub = 4, sdt = dt/sub;
+    for(var i=0;i<sub;i++){
+      if(stepBall(ball, ring, gravity, sdt) && !escaped){
+        escaped = true; fallT = 0; shake = 10;
+      }
+    }
+    if(escaped){
+      fallT += dt;
+      if(ball.y > R + 260 || fallT > 1.1) gameOver();
+    }
+    trail.push({x:ball.x, y:ball.y});
+    if(trail.length > 14) trail.shift();
+    updateHud();
+  }
+  if(shake>0) shake = Math.max(0, shake - dt*26);
+  draw();
+}
+// track omega from rotation deltas
+var _rotateBy = rotateBy;
+rotateBy = function(d){
+  _rotateBy(d);
+  omegaSmooth = omegaSmooth*0.6 + (d/0.016)*0.4;
+};
+
+applyLang();
+reset();
+requestAnimationFrame(frame);
+</script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "6eab04615e0d4e8c944a2d7a89e90d4f"}'></script>
+</body>
+</html>
