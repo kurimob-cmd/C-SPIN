@@ -4,14 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>C SPIN — Cの中のボールを落とさず何回回せる？</title>
-<meta name="description" content="C字の中のボールを落とさないように回し続けるゲーム。穴の大きさも速さもランダムに変わる。ブラウザだけ・登録不要・無料。">
+<meta name="description" content="C字の中のボールを落とさないように回し続けるゲーム。1周ごとに要求される回転速度が変わる。緑ゾーンの速さに合わせ続けられる？ブラウザだけ・登録不要・無料。">
 <meta property="og:title" content="C SPIN — Don't drop the ball">
-<meta property="og:description" content="Spin the C, keep the ball inside. The gap and speed change at random. How many spins can you survive?">
+<meta property="og:description" content="Spin the C, keep the ball inside. The required speed changes every revolution — stay in the green zone!">
 <meta property="og:type" content="website">
 <style>
   :root{
     --bg:#0b1020; --panel:#151b33; --text:#f4f6ff; --muted:#b9c2e8;
     --accent:#ffd166; --accent2:#4cc9f0; --danger:#ff5d73; --btn:#232c52;
+    --zone:#2ee66b; --zoneText:#5cff8f; --warnText:#ffb3bc;
   }
   *{box-sizing:border-box}
   html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
@@ -25,14 +26,33 @@
     background:var(--btn);color:var(--text);font-size:15px;font-weight:700;cursor:pointer}
   .lang-btn:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
   #hud{width:100%;max-width:560px;display:flex;justify-content:space-between;align-items:flex-end;
-    padding:2px 18px 6px;gap:8px}
+    padding:2px 18px 4px;gap:8px}
   #score-wrap{text-align:left}
-  #score{font-size:52px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
-  #score small{font-size:18px;color:var(--muted);font-weight:700}
+  #score{font-size:46px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+  #score small{font-size:17px;color:var(--muted);font-weight:700}
   #best{color:var(--muted);font-size:15px;font-weight:600}
   #best b{color:var(--accent)}
-  #hint{color:var(--muted);font-size:14px;text-align:right;max-width:46%}
-  #stage{position:relative;width:min(96vw,540px);aspect-ratio:1/1}
+  #hint{color:var(--muted);font-size:14px;text-align:right;max-width:48%}
+  #gaugeWrap{width:100%;max-width:560px;padding:2px 18px 8px}
+  #gaugeLabels{display:flex;justify-content:space-between;align-items:center;
+    color:var(--muted);font-size:15px;font-weight:700;padding:0 2px 3px}
+  #nextLabel{color:var(--accent);font-size:15px}
+  #gauge{position:relative;height:24px;background:var(--panel);border:2px solid #3a4678;
+    border-radius:999px;overflow:hidden}
+  #zoneNext{position:absolute;top:0;bottom:0;border:2px dashed var(--accent);
+    border-radius:999px;box-sizing:border-box}
+  #zoneNow{position:absolute;top:0;bottom:0;background:rgba(46,230,107,.45);
+    border-left:2px solid var(--zone);border-right:2px solid var(--zone);box-sizing:border-box}
+  #gaugeCenter{position:absolute;top:0;bottom:0;left:50%;width:2px;background:#5a6aa8}
+  #needle{position:absolute;top:0;bottom:0;left:50%;width:5px;margin-left:-2.5px;
+    background:#ffffff;border-radius:3px;box-shadow:0 0 0 1px #0b1020}
+  #needle.out{background:var(--danger)}
+  #revBar{height:8px;background:var(--panel);border-radius:999px;margin-top:6px;overflow:hidden}
+  #revFill{height:100%;width:0%;background:var(--accent2);border-radius:999px}
+  #dirHint{min-height:24px;text-align:center;font-size:17px;font-weight:800;padding-top:4px}
+  #dirHint.in{color:var(--zoneText)}
+  #dirHint.out{color:var(--warnText)}
+  #stage{position:relative;width:min(96vw,540px,60dvh);aspect-ratio:1/1}
   canvas{width:100%;height:100%;display:block;touch-action:none;border-radius:18px;
     background:radial-gradient(circle at 50% 42%,#1a2247 0%,#0e1430 62%,#0b1020 100%);
     cursor:grab}
@@ -42,7 +62,7 @@
     font-weight:800;font-size:17px;padding:8px 16px;border-radius:999px;opacity:0;pointer-events:none;
     transition:opacity .18s ease}
   #banner.show{opacity:1}
-  #banner.warn{border-color:var(--danger);color:#ffb3bc}
+  #banner.warn{border-color:var(--danger);color:var(--warnText)}
   #result{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;
     gap:10px;background:rgba(8,11,24,.72);border-radius:18px;text-align:center;padding:16px}
   #result.show{display:flex}
@@ -68,19 +88,31 @@
 
 <div id="hud">
   <div id="score-wrap">
-    <div id="score" aria-live="off">0.0<small id="scoreUnit"> 回転</small></div>
+    <div id="score" aria-live="off">0<small id="scoreUnit"> 点</small></div>
     <div id="best"></div>
   </div>
   <div id="hint"></div>
 </div>
 
+<div id="gaugeWrap">
+  <div id="gaugeLabels"><span aria-hidden="true">↺</span><span id="nextLabel"></span><span aria-hidden="true">↻</span></div>
+  <div id="gauge" role="img" aria-label="回転速度ゲージ。緑のゾーンが今の適正速度、破線が次周の適正速度、白い針が今の速度です。">
+    <div id="zoneNext"></div>
+    <div id="zoneNow"></div>
+    <div id="gaugeCenter"></div>
+    <div id="needle"></div>
+  </div>
+  <div id="revBar" aria-hidden="true"><div id="revFill"></div></div>
+  <div id="dirHint"></div>
+</div>
+
 <div id="stage">
   <canvas id="game" width="720" height="720" role="img"
-    aria-label="C字の中のボールを落とさないように回すゲーム画面。ドラッグでC字を回転させます。"></canvas>
+    aria-label="C字の中のボールを落とさないように回すゲーム画面。ドラッグでC字を回転させ、緑ゾーンの速さに合わせます。1周ごとに要求速度が変わります。"></canvas>
   <div id="banner" role="status" aria-live="polite"></div>
   <div id="result" role="dialog" aria-modal="false" aria-labelledby="resultTitle">
     <div class="big" id="resultTitle"></div>
-    <div class="num" id="resultNum">0.0</div>
+    <div class="num" id="resultNum">0</div>
     <div class="sub" id="resultSub"></div>
     <div class="row">
       <button class="btn primary" id="retryBtn" type="button"></button>
@@ -95,11 +127,63 @@
 <script>
 "use strict";
 /*CORE_START*/
-// Pure physics core (also unit-tested in Node).
+// Pure physics + speed-zone core (also unit-tested in Node).
 function normAngle(a){ while(a>Math.PI)a-=2*Math.PI; while(a<=-Math.PI)a+=2*Math.PI; return a; }
+// Appropriate-speed band narrows as revolutions pile up.
+function bandHalfFor(rev){ return Math.max(0.34, 0.5 - rev*0.012); }
+// Next required angular velocity (rad/s, + = clockwise). Always shifts by
+// >=1.0 so keeping the previous speed falls out of the band; occasional
+// direction flips from revolution 4 on.
+function nextTargetOmega(rand, cur, rev){
+  for(var i=0;i<60;i++){
+    var v;
+    if(rev>=4 && rand()<0.18){
+      v = -Math.sign(cur)*(1.3 + rand()*1.4);
+    } else {
+      var dir = rand()<0.5 ? -1 : 1;
+      v = cur + dir*(1.0 + rand()*0.7 + Math.min(0.3, rev*0.02));
+      if(Math.abs(v)>3.0 || Math.abs(v)<1.15) continue;
+    }
+    if(Math.abs(v-cur) >= 1.0) return v;
+  }
+  return cur>0 ? 1.2 : 2.9;
+}
 // state: {x,y,vx,vy} ball (px, center-origin coords), ring: {R, br, theta, omega, gapHalf}
-// theta = angle of gap center. Returns true if ball escaped through the gap.
-function stepBall(s, ring, gravity, dt){
+// theta = angle of gap center. drive (optional): {omega, target, bandHalf, instab, grace}
+//   In the green zone a barrier force guards the gap; out of the zone,
+//   instability builds up and pushes the ball toward/out of the gap, so a
+//   constant spin speed cannot survive once the required speed changes.
+// Returns true if ball escaped through the gap.
+function stepBall(s, ring, gravity, dt, drive){
+  if(drive){
+    var dev = drive.omega - drive.target;
+    var adev = Math.abs(dev);
+    var d0 = Math.hypot(s.x, s.y);
+    if(d0 > 1e-6){
+      var nx0 = s.x/d0, ny0 = s.y/d0, tx0 = -ny0, ty0 = nx0;
+      if(drive.grace > 0){
+        drive.grace -= dt;
+        drive.inZone = true; drive.closeness = 1;
+        drive.instab = 0;
+      } else if(adev <= drive.bandHalf){
+        drive.inZone = true;
+        drive.closeness = 1 - adev/drive.bandHalf;
+        drive.instab = Math.max(0, drive.instab - dt*0.9);
+        var aIn = 250*(0.5 + 0.5*drive.closeness);
+        var toGap = Math.abs(normAngle(ring.theta - Math.atan2(s.y, s.x)));
+        if(toGap < ring.gapHalf + 0.35) aIn += 2600*(0.35 + 0.65*drive.closeness);
+        s.vx -= nx0*aIn*dt; s.vy -= ny0*aIn*dt;
+      } else {
+        drive.inZone = false; drive.closeness = 0;
+        var ex = Math.min(2.0, adev - drive.bandHalf);
+        drive.instab = Math.min(1.6, drive.instab + dt*(0.35 + 0.55*ex));
+        var f = drive.instab * ex;
+        var dirS = Math.sign(normAngle(ring.theta - Math.atan2(s.y, s.x))) || 1;
+        s.vx += (tx0*dirS*2800*f + nx0*1100*f)*dt;
+        s.vy += (ty0*dirS*2800*f + ny0*1100*f)*dt;
+      }
+    }
+  }
   s.vy += gravity*dt;
   s.x += s.vx*dt; s.y += s.vy*dt;
   var d = Math.hypot(s.x, s.y);
@@ -147,20 +231,30 @@ function stepBall(s, ring, gravity, dt){
 
 var I18N = {
   ja: {
-    unit:" 回転", best:"ベスト", hint:"ドラッグでCを回して、ボールを落とすな！",
+    unit:" 点", best:"ベスト", spinsUnit:"回転",
+    hint:"緑ゾーンの速さで回せ！1周ごとに要求速度が変わる",
     foot:"ブラウザだけ・登録不要・無料。データは端末の中だけ。",
-    dropped:"落ちた！", spins:"回転", newBest:"自己ベスト更新！",
+    dropped:"落ちた！", newBest:"自己ベスト更新！", zoneRate:"ゾーン率",
     retry:"もう一回", share:"結果をシェア", copied:"コピーしました",
-    gapBig:"⚠ 穴が大きくなる！", gapSmall:"穴が小さくなる", speedUp:"⚠ 重力が強くなる！",
-    speedDown:"重力が弱くなる", shareText:function(n){return "C SPINで "+n+" 回転生き残った！Cの中のボールを落とさず何回回せる？";}
+    gapBig:"⚠ 穴が大きくなる！", gapSmall:"穴が小さくなる",
+    gravUp:"⚠ 重力が強くなる！", gravDown:"重力が弱くなる",
+    nextFaster:"次周: もっと速く ↗", nextSlower:"次周: ゆっくり ↘", nextReverse:"次周: 逆回転！",
+    changeFaster:"⚠ 速くなる！", changeSlower:"⚠ ゆっくりになる", changeReverse:"⚠ 逆回転！",
+    inZone:"✓ グリーンゾーン", needCw:"↻ もっと時計回りに速く！", needCcw:"↺ もっと反時計回りに速く！",
+    shareText:function(pts,n){return "C SPINで "+pts+"点（"+n+"回転）！1周ごとに変わる速度に合わせ続けられる？";}
   },
   en: {
-    unit:" spins", best:"Best", hint:"Drag to spin the C. Don't drop the ball!",
+    unit:" pts", best:"Best", spinsUnit:"spins",
+    hint:"Match the green-zone speed! It changes every revolution",
     foot:"Browser-only, no sign-up, free. Data stays on your device.",
-    dropped:"It fell!", spins:"spins", newBest:"New best!",
+    dropped:"It fell!", newBest:"New best!", zoneRate:"Zone",
     retry:"Retry", share:"Share result", copied:"Copied!",
-    gapBig:"⚠ The gap gets bigger!", gapSmall:"The gap shrinks", speedUp:"⚠ Gravity gets stronger!",
-    speedDown:"Gravity eases off", shareText:function(n){return "I survived "+n+" spins in C SPIN! How many spins can you keep the ball inside the C?";}
+    gapBig:"⚠ The gap gets bigger!", gapSmall:"The gap shrinks",
+    gravUp:"⚠ Gravity gets stronger!", gravDown:"Gravity eases off",
+    nextFaster:"Next lap: faster ↗", nextSlower:"Next lap: slower ↘", nextReverse:"Next lap: REVERSE!",
+    changeFaster:"⚠ Speed up!", changeSlower:"⚠ Slow down", changeReverse:"⚠ REVERSE!",
+    inZone:"✓ Green zone", needCw:"↻ Faster clockwise!", needCcw:"↺ Faster counter-clockwise!",
+    shareText:function(pts,n){return "I scored "+pts+" pts ("+n+" spins) in C SPIN! The required speed changes every revolution — can you keep up?";}
   }
 };
 
@@ -168,14 +262,17 @@ var canvas = document.getElementById("game");
 var ctx = canvas.getContext("2d");
 var W = 720, CX = W/2, CY = W/2;
 var R = 240, THICK = 34, BR = 34;
+var GAUGE_MAX = 3.6;
 var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 var lang = localStorage.getItem("cspin-lang") ||
   ((navigator.language||"ja").toLowerCase().indexOf("ja")===0 ? "ja" : "en");
-var best = parseFloat(localStorage.getItem("cspin-best")||"0") || 0;
+var best = parseInt(localStorage.getItem("cspin-best-score")||"0",10) || 0;
 
 var ball, ring, gravity, totalRot, playing, escaped, fallT, shake;
-var gapTarget, gravTarget, nextEventAt, pendingEvent, bannerTimer;
+var gapTarget, gravTarget, nextEventAt, pendingEvent, bannerTimer, elapsed;
+var target, upcoming, rampFrom, rampTo, rampT, rev, revProg;
+var drive, zoneTime, zoneBonus, omegaSmooth, frameDelta, keyOmega;
 var trail = [];
 
 function reset(){
@@ -184,15 +281,31 @@ function reset(){
   gravity = 1500; gravTarget = 1500; gapTarget = 0.42;
   totalRot = 0; playing = true; escaped = false; fallT = 0; shake = 0;
   elapsed = 0;
-  nextEventAt = 7 + Math.random()*5; pendingEvent = null;
+  nextEventAt = 16 + Math.random()*8; pendingEvent = null;
+  target = 1.8; rampFrom = 1.8; rampTo = 1.8; rampT = 1;
+  upcoming = nextTargetOmega(Math.random, target, 0);
+  rev = 0; revProg = 0;
+  drive = {omega:0, target:target, bandHalf:bandHalfFor(0), instab:0, grace:1.5, inZone:true, closeness:1};
+  zoneTime = 0; zoneBonus = 0; omegaSmooth = 0; frameDelta = 0; keyOmega = 0;
   trail = [];
   document.getElementById("result").classList.remove("show");
   hideBanner();
+  updateNextLabel();
   updateHud();
 }
 
 function t(){ return I18N[lang]; }
 function spins(){ return totalRot/(2*Math.PI); }
+function scorePts(){ return Math.floor(spins()*100 + zoneBonus); }
+
+function describeChange(from, to, forNext){
+  if(Math.sign(from) !== Math.sign(to)) return forNext ? t().nextReverse : t().changeReverse;
+  if(Math.abs(to) > Math.abs(from)) return forNext ? t().nextFaster : t().changeFaster;
+  return forNext ? t().nextSlower : t().changeSlower;
+}
+function updateNextLabel(){
+  document.getElementById("nextLabel").textContent = describeChange(rampTo, upcoming, true);
+}
 
 function applyLang(){
   document.documentElement.lang = lang;
@@ -202,11 +315,13 @@ function applyLang(){
   document.getElementById("foot").textContent = t().foot;
   document.getElementById("retryBtn").textContent = t().retry;
   document.getElementById("shareBtn").textContent = t().share;
+  updateNextLabel();
   updateHud();
 }
 function updateHud(){
-  document.getElementById("score").firstChild.textContent = spins().toFixed(1);
-  document.getElementById("best").innerHTML = t().best + " <b>" + best.toFixed(1) + "</b>" + t().unit;
+  document.getElementById("score").firstChild.textContent = String(scorePts());
+  document.getElementById("best").innerHTML =
+    spins().toFixed(1) + " " + t().spinsUnit + " ／ " + t().best + " <b>" + best + "</b>" + t().unit;
 }
 
 var bannerEl = document.getElementById("banner");
@@ -218,8 +333,20 @@ function showBanner(msg, warn, ms){
 }
 function hideBanner(){ bannerEl.className = ""; }
 
-// Random events: announced 2s before they take effect.
-var elapsed = 0;
+// One revolution completed: required speed ramps to the previewed value,
+// and a new next-lap speed is previewed on the gauge.
+function completeRevolution(){
+  rev++;
+  var prev = rampTo;
+  rampFrom = target; rampTo = upcoming; rampT = 0;
+  upcoming = nextTargetOmega(Math.random, rampTo, rev);
+  showBanner(describeChange(prev, rampTo, false), true, 1400);
+  updateNextLabel();
+  document.getElementById("liveScore").textContent =
+    describeChange(prev, rampTo, false) + " " + describeChange(rampTo, upcoming, true);
+}
+
+// Rare gap/gravity events, announced 2s before they take effect.
 function scheduleEvents(dt){
   if(!playing || escaped) return;
   elapsed += dt;
@@ -227,46 +354,45 @@ function scheduleEvents(dt){
     if(pendingEvent.type==="gap") gapTarget = pendingEvent.value;
     else gravTarget = pendingEvent.value;
     pendingEvent = null;
-    nextEventAt = elapsed + 8 + Math.random()*6;
+    nextEventAt = elapsed + 16 + Math.random()*8;
   } else if(!pendingEvent && elapsed >= nextEventAt){
-    var kind = Math.random();
-    if(kind < 0.55){
-      var bigger = Math.random() < 0.62;
-      var v = bigger ? Math.min(0.85, gapTarget + 0.18 + Math.random()*0.22)
-                     : Math.max(0.30, gapTarget - 0.15 - Math.random()*0.15);
+    if(Math.random() < 0.55){
+      var bigger = Math.random() < 0.6;
+      var v = bigger ? Math.min(0.62, gapTarget + 0.12 + Math.random()*0.12)
+                     : Math.max(0.32, gapTarget - 0.10 - Math.random()*0.10);
       pendingEvent = {type:"gap", value:v, at:elapsed+2};
       showBanner(bigger ? t().gapBig : t().gapSmall, bigger, 2000);
     } else {
       var up = Math.random() < 0.6;
-      var g = up ? Math.min(2600, gravTarget + 450 + Math.random()*450)
-                 : Math.max(1000, gravTarget - 400 - Math.random()*300);
+      var g = up ? Math.min(2100, gravTarget + 350 + Math.random()*300)
+                 : Math.max(1100, gravTarget - 300 - Math.random()*200);
       pendingEvent = {type:"grav", value:g, at:elapsed+2};
-      showBanner(up ? t().speedUp : t().speedDown, up, 2000);
+      showBanner(up ? t().gravUp : t().gravDown, up, 2000);
     }
   }
-  // smooth transitions (no sudden jumps)
   ring.gapHalf += (gapTarget - ring.gapHalf) * Math.min(1, dt*1.6);
   gravity += (gravTarget - gravity) * Math.min(1, dt*1.6);
 }
 
 // Input: drag to rotate
 var dragging = false, lastPointerAngle = 0, keys = {};
-function pointerAngle(e){
+function pointerInfo(e){
   var r = canvas.getBoundingClientRect();
   var x = (e.clientX - r.left) / r.width * W - CX;
   var y = (e.clientY - r.top) / r.height * W - CY;
-  return Math.atan2(y, x);
+  return {a: Math.atan2(y, x), r: Math.hypot(x, y)};
 }
 canvas.addEventListener("pointerdown", function(e){
-  dragging = true; lastPointerAngle = pointerAngle(e);
+  dragging = true; lastPointerAngle = pointerInfo(e).a;
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener("pointermove", function(e){
   if(!dragging || !playing) return;
-  var a = pointerAngle(e);
-  var d = normAngle(a - lastPointerAngle);
-  lastPointerAngle = a;
-  rotateBy(d);
+  var p = pointerInfo(e);
+  var d = normAngle(p.a - lastPointerAngle);
+  lastPointerAngle = p.a;
+  if(p.r < 70) return; // dead zone near center: angle is too jumpy
+  rotateBy(Math.max(-0.6, Math.min(0.6, d)));
 });
 function endDrag(){ dragging = false; }
 canvas.addEventListener("pointerup", endDrag);
@@ -277,30 +403,35 @@ window.addEventListener("keydown", function(e){
 });
 window.addEventListener("keyup", function(e){ keys[e.key]=false; });
 
-var omegaSmooth = 0;
 function rotateBy(d){
   if(escaped) return;
   ring.theta = normAngle(ring.theta + d);
   totalRot += Math.abs(d);
+  revProg += Math.abs(d);
+  frameDelta += d;
 }
 
 function gameOver(){
   playing = false;
-  var n = spins();
-  var isBest = n > best;
-  if(isBest){ best = n; localStorage.setItem("cspin-best", String(best)); }
+  var pts = scorePts();
+  var isBest = pts > best;
+  if(isBest){ best = pts; localStorage.setItem("cspin-best-score", String(best)); }
+  var zonePct = elapsed > 0 ? Math.round(zoneTime/elapsed*100) : 0;
   document.getElementById("resultTitle").textContent = t().dropped;
-  document.getElementById("resultNum").textContent = n.toFixed(1);
+  document.getElementById("resultNum").textContent = String(pts);
   document.getElementById("resultSub").textContent =
-    (isBest && n>0 ? t().newBest + " " : "") + t().best + " " + best.toFixed(1) + " " + t().spins;
+    (isBest && pts>0 ? t().newBest + " " : "") +
+    spins().toFixed(1) + " " + t().spinsUnit + " ／ " + t().zoneRate + " " + zonePct + "% ／ " +
+    t().best + " " + best + t().unit;
   document.getElementById("result").classList.add("show");
-  document.getElementById("liveScore").textContent = t().dropped + " " + n.toFixed(1) + " " + t().spins;
+  document.getElementById("liveScore").textContent =
+    t().dropped + " " + pts + t().unit + " " + spins().toFixed(1) + " " + t().spinsUnit;
   updateHud();
 }
 
 document.getElementById("retryBtn").addEventListener("click", reset);
 document.getElementById("shareBtn").addEventListener("click", function(){
-  var text = t().shareText(spins().toFixed(1));
+  var text = t().shareText(scorePts(), spins().toFixed(1));
   var url = location.href.split("#")[0];
   if(navigator.share){ navigator.share({title:"C SPIN", text:text, url:url}).catch(function(){}); }
   else if(navigator.clipboard){
@@ -313,6 +444,32 @@ document.getElementById("langBtn").addEventListener("click", function(){
   applyLang();
 });
 
+// Speed gauge: green = current band, dashed = next lap's band, needle = you.
+var zoneNowEl = document.getElementById("zoneNow");
+var zoneNextEl = document.getElementById("zoneNext");
+var needleEl = document.getElementById("needle");
+var revFillEl = document.getElementById("revFill");
+var dirHintEl = document.getElementById("dirHint");
+function gaugePct(v){ return (Math.max(-GAUGE_MAX, Math.min(GAUGE_MAX, v)) + GAUGE_MAX) / (2*GAUGE_MAX) * 100; }
+function placeZone(el, center, half){
+  el.style.left = gaugePct(center-half) + "%";
+  el.style.width = (gaugePct(center+half) - gaugePct(center-half)) + "%";
+}
+var lastHint = "";
+function updateGauge(){
+  var bh = bandHalfFor(rev);
+  placeZone(zoneNowEl, target, bh);
+  placeZone(zoneNextEl, upcoming, bh);
+  needleEl.style.left = gaugePct(omegaSmooth) + "%";
+  needleEl.className = drive.inZone ? "" : "out";
+  revFillEl.style.width = Math.min(100, revProg/(2*Math.PI)*100) + "%";
+  var hint, cls;
+  if(drive.inZone){ hint = t().inZone; cls = "in"; }
+  else if(omegaSmooth < target - bh){ hint = t().needCw; cls = "out"; }
+  else { hint = t().needCcw; cls = "out"; }
+  if(hint !== lastHint){ dirHintEl.textContent = hint; dirHintEl.className = cls; lastHint = hint; }
+}
+
 function draw(){
   ctx.clearRect(0,0,W,W);
   ctx.save();
@@ -323,14 +480,22 @@ function draw(){
   // guide circle
   ctx.beginPath(); ctx.arc(0,0,R,0,2*Math.PI);
   ctx.strokeStyle = "rgba(140,160,255,0.14)"; ctx.lineWidth = 2; ctx.stroke();
-  // gap danger arc
+  // gap: green barrier while in the zone, red danger arc while out of it
   ctx.beginPath();
   ctx.arc(0,0,R, ring.theta-ring.gapHalf, ring.theta+ring.gapHalf);
-  ctx.strokeStyle = "rgba(255,93,115,0.55)"; ctx.lineWidth = 6; ctx.stroke();
-  // C arc
+  if(drive.inZone && !escaped){
+    ctx.strokeStyle = "rgba(46,230,107," + (0.30 + 0.55*drive.closeness) + ")";
+    ctx.lineWidth = 12;
+  } else {
+    ctx.strokeStyle = "rgba(255,93,115," + (0.45 + 0.45*Math.min(1, drive.instab)) + ")";
+    ctx.lineWidth = 6;
+  }
+  ctx.stroke();
+  // C arc (shifts toward red as instability builds)
   ctx.beginPath();
   ctx.arc(0,0,R, ring.theta+ring.gapHalf, ring.theta-ring.gapHalf+2*Math.PI);
-  ctx.strokeStyle = "#ffd166"; ctx.lineWidth = THICK; ctx.lineCap = "round";
+  ctx.strokeStyle = drive.instab > 0.8 ? "#ff5d73" : (drive.instab > 0.25 ? "#ff9e5d" : "#ffd166");
+  ctx.lineWidth = THICK; ctx.lineCap = "round";
   ctx.shadowColor = "rgba(255,209,102,0.45)"; ctx.shadowBlur = 18;
   ctx.stroke();
   ctx.shadowBlur = 0;
@@ -342,10 +507,15 @@ function draw(){
       ctx.fillStyle = "rgba(76,201,240,"+(a*0.25)+")"; ctx.fill();
     }
   }
-  // ball
-  var grad = ctx.createRadialGradient(ball.x-BR*0.35, ball.y-BR*0.35, BR*0.15, ball.x, ball.y, BR);
+  // ball (jitters as instability builds)
+  var jx = 0, jy = 0;
+  if(!reduced && drive.instab > 0.3 && !escaped){
+    jx = (Math.random()-0.5) * drive.instab * 5;
+    jy = (Math.random()-0.5) * drive.instab * 5;
+  }
+  var grad = ctx.createRadialGradient(ball.x+jx-BR*0.35, ball.y+jy-BR*0.35, BR*0.15, ball.x+jx, ball.y+jy, BR);
   grad.addColorStop(0, "#ffffff"); grad.addColorStop(0.35, "#9be7ff"); grad.addColorStop(1, "#1d7fd1");
-  ctx.beginPath(); ctx.arc(ball.x, ball.y, BR, 0, 2*Math.PI);
+  ctx.beginPath(); ctx.arc(ball.x+jx, ball.y+jy, BR, 0, 2*Math.PI);
   ctx.fillStyle = grad; ctx.fill();
   ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 2; ctx.stroke();
   ctx.restore();
@@ -357,19 +527,48 @@ function frame(ts){
   if(lastTs===null) lastTs = ts;
   var dt = Math.min(0.033, (ts-lastTs)/1000);
   lastTs = ts;
-  if(playing){
-    var keyRot = 0;
-    if(keys["ArrowLeft"]) keyRot -= 2.6*dt;
-    if(keys["ArrowRight"]) keyRot += 2.6*dt;
-    if(keyRot) rotateBy(keyRot);
-    scheduleEvents(dt);
-    // angular velocity estimate for wall friction
-    omegaSmooth *= 0.85;
+  if(playing && dt > 0){
+    // arrow keys: hold to spin up, release to spin down
+    if(!dragging){
+      var keyDir = (keys["ArrowRight"]?1:0) - (keys["ArrowLeft"]?1:0);
+      if(keyDir !== 0){
+        keyOmega = Math.max(-3.6, Math.min(3.6, keyOmega + keyDir*5*dt));
+      } else if(keyOmega !== 0){
+        var dec = 8*dt;
+        keyOmega = Math.abs(keyOmega) <= dec ? 0 : keyOmega - Math.sign(keyOmega)*dec;
+      }
+      if(keyOmega !== 0) rotateBy(keyOmega*dt);
+    }
+    // measured angular velocity (smoothed)
+    var inst = frameDelta/dt;
+    frameDelta = 0;
+    omegaSmooth += (inst - omegaSmooth) * (1 - Math.exp(-dt/0.22));
     ring.omega = omegaSmooth;
+    // revolution completed -> required speed changes
+    while(revProg >= 2*Math.PI && !escaped){
+      revProg -= 2*Math.PI;
+      completeRevolution();
+    }
+    // ramp required speed to the new value over 1s
+    if(rampT < 1){
+      rampT = Math.min(1, rampT + dt/1.0);
+      var s = rampT*rampT*(3-2*rampT);
+      target = rampFrom + (rampTo - rampFrom)*s;
+    } else {
+      target = rampTo;
+    }
+    scheduleEvents(dt);
+    drive.omega = omegaSmooth;
+    drive.target = target;
+    drive.bandHalf = bandHalfFor(rev);
     var sub = 4, sdt = dt/sub;
     for(var i=0;i<sub;i++){
-      if(stepBall(ball, ring, gravity, sdt) && !escaped){
+      if(stepBall(ball, ring, gravity, sdt, escaped ? null : drive) && !escaped){
         escaped = true; fallT = 0; shake = 10;
+      }
+      if(!escaped && drive.inZone && drive.grace <= 0){
+        zoneTime += sdt;
+        zoneBonus += sdt * 40 * (0.5 + 0.5*drive.closeness);
       }
     }
     if(escaped){
@@ -379,16 +578,11 @@ function frame(ts){
     trail.push({x:ball.x, y:ball.y});
     if(trail.length > 14) trail.shift();
     updateHud();
+    updateGauge();
   }
   if(shake>0) shake = Math.max(0, shake - dt*26);
   draw();
 }
-// track omega from rotation deltas
-var _rotateBy = rotateBy;
-rotateBy = function(d){
-  _rotateBy(d);
-  omegaSmooth = omegaSmooth*0.6 + (d/0.016)*0.4;
-};
 
 applyLang();
 reset();

@@ -3,8 +3,10 @@
 Spin the C, keep the ball inside. How many spins can you survive?
 
 - Drag (touch/mouse) or arrow keys to rotate the C; the ball has gravity and physics
-- Random events: the gap size and gravity change, always with a warning first
-- Spin-count score, best record (localStorage), result sharing
+- **The required spin speed changes every revolution.** Stay in the gauge's green zone; next lap's speed is previewed as a dashed zone. Faster, slower, and even reverse laps
+- Leave the zone and instability builds, pulling the ball toward the gap — spinning at one constant speed won't survive
+- Zone-keeping bonus points on top of spin count, best record (localStorage), result sharing
+- Occasionally the gap size and gravity change too, always with a warning. The zone narrows as laps pile up
 - Browser-only, no sign-up, free. Data stays on your device
 - Japanese / English toggle
 
