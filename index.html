@@ -69,6 +69,14 @@
   #result .big{font-size:30px;font-weight:800}
   #result .num{font-size:64px;font-weight:800;color:var(--accent);line-height:1}
   #result .sub{color:var(--muted);font-size:16px;font-weight:600}
+  #result{overflow-y:auto}
+  #challengeChip{display:none;width:100%;max-width:560px;margin:0 14px 6px;padding:10px 14px;
+    background:var(--panel);border:2px solid var(--accent);border-radius:14px;
+    font-size:16px;font-weight:800;text-align:center;color:var(--accent)}
+  #challengeChip.show{display:block}
+  #cardPreview{display:none;width:min(88%,420px);border-radius:12px;border:2px solid var(--accent2)}
+  #cardPreview.show{display:block}
+  .btn.small{min-height:44px;padding:8px 16px;font-size:15px}
   .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
   .btn{min-height:48px;padding:10px 22px;border-radius:999px;border:none;font-size:17px;font-weight:800;cursor:pointer}
   .btn.primary{background:var(--accent);color:#231a00}
@@ -94,6 +102,7 @@
   <div id="hint"></div>
 </div>
 
+<div id="challengeChip" role="status"></div>
 <div id="gaugeWrap">
   <div id="gaugeLabels"><span aria-hidden="true">↺</span><span id="nextLabel"></span><span aria-hidden="true">↻</span></div>
   <div id="gauge" role="img" aria-label="回転速度ゲージ。緑のゾーンが今の適正速度、破線が次周の適正速度、白い針が今の速度です。">
@@ -114,9 +123,14 @@
     <div class="big" id="resultTitle"></div>
     <div class="num" id="resultNum">0</div>
     <div class="sub" id="resultSub"></div>
+    <img id="cardPreview" alt="">
     <div class="row">
       <button class="btn primary" id="retryBtn" type="button"></button>
       <button class="btn ghost" id="shareBtn" type="button"></button>
+    </div>
+    <div class="row">
+      <button class="btn ghost small" id="cardBtn" type="button"></button>
+      <button class="btn ghost small" id="challengeBtn" type="button"></button>
     </div>
   </div>
 </div>
@@ -241,7 +255,14 @@ var I18N = {
     nextFaster:"次周: もっと速く ↗", nextSlower:"次周: ゆっくり ↘", nextReverse:"次周: 逆回転！",
     changeFaster:"⚠ 速くなる！", changeSlower:"⚠ ゆっくりになる", changeReverse:"⚠ 逆回転！",
     inZone:"✓ グリーンゾーン", needCw:"↻ もっと時計回りに速く！", needCcw:"↺ もっと反時計回りに速く！",
-    shareText:function(pts,n){return "C SPINで "+pts+"点（"+n+"回転）！1周ごとに変わる速度に合わせ続けられる？";}
+    shareText:function(pts,n){return "C SPINで "+pts+"点（"+n+"回転）！1周ごとに変わる速度に合わせ続けられる？";},
+    challenge:function(pts){return "🎯 挑戦状："+pts+"点を超えろ！";},
+    challengeWin:function(pts){return "🎉 挑戦成功！"+pts+"点を超えた";},
+    challengeLose:function(pts){return "あと"+pts+"点で挑戦成功だった";},
+    card:"スコアカード画像", challengeCopy:"挑戦リンクをコピー", linkCopied:"挑戦リンクをコピーしました",
+    cardSaved:"スコアカードを保存しました", bestDate:"記録日", todayPlays:"今日のプレイ",
+    cardTitle:"C SPIN スコア", cardSub:"1周ごとに変わる速度に合わせ続けられる？",
+    challengeText:function(pts,n){return "C SPINで "+pts+"点（"+n+"回転）。この記録、超えられる？";}
   },
   en: {
     unit:" pts", best:"Best", spinsUnit:"spins",
@@ -254,7 +275,14 @@ var I18N = {
     nextFaster:"Next lap: faster ↗", nextSlower:"Next lap: slower ↘", nextReverse:"Next lap: REVERSE!",
     changeFaster:"⚠ Speed up!", changeSlower:"⚠ Slow down", changeReverse:"⚠ REVERSE!",
     inZone:"✓ Green zone", needCw:"↻ Faster clockwise!", needCcw:"↺ Faster counter-clockwise!",
-    shareText:function(pts,n){return "I scored "+pts+" pts ("+n+" spins) in C SPIN! The required speed changes every revolution — can you keep up?";}
+    shareText:function(pts,n){return "I scored "+pts+" pts ("+n+" spins) in C SPIN! The required speed changes every revolution — can you keep up?";},
+    challenge:function(pts){return "🎯 Challenge: beat "+pts+" pts!";},
+    challengeWin:function(pts){return "🎉 Challenge cleared! You beat "+pts+" pts";},
+    challengeLose:function(pts){return pts+" pts short of the challenge";},
+    card:"Score card image", challengeCopy:"Copy challenge link", linkCopied:"Challenge link copied!",
+    cardSaved:"Score card saved", bestDate:"on", todayPlays:"Plays today",
+    cardTitle:"C SPIN SCORE", cardSub:"The required speed changes every revolution. Can you keep up?",
+    challengeText:function(pts,n){return "I scored "+pts+" pts ("+n+" spins) in C SPIN. Can you beat it?";}
   }
 };
 
@@ -268,6 +296,21 @@ var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 var lang = localStorage.getItem("cspin-lang") ||
   ((navigator.language||"ja").toLowerCase().indexOf("ja")===0 ? "ja" : "en");
 var best = parseInt(localStorage.getItem("cspin-best-score")||"0",10) || 0;
+var bestMeta = null;
+try{ bestMeta = JSON.parse(localStorage.getItem("cspin-best")||"null"); }catch(e){ bestMeta = null; }
+if(bestMeta && bestMeta.pts > best) best = bestMeta.pts;
+function todayKey(){ var d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+var plays = {date:todayKey(), count:0};
+try{ var _p=JSON.parse(localStorage.getItem("cspin-plays")||"null"); if(_p&&_p.date===plays.date) plays=_p; }catch(e){}
+var challengePts = 0, challengeSpins = 0;
+try{
+  var _q = new URLSearchParams(location.search);
+  challengePts = Math.max(0, Math.min(999999, parseInt(_q.get("challenge")||"0",10)||0));
+  challengeSpins = Math.max(0, Math.min(9999, parseFloat(_q.get("spins")||"0")||0));
+}catch(e){}
+function challengeUrl(pts,n){
+  return location.origin + location.pathname + "?challenge=" + pts + "&spins=" + n;
+}
 
 var ball, ring, gravity, totalRot, playing, escaped, fallT, shake;
 var gapTarget, gravTarget, nextEventAt, pendingEvent, bannerTimer, elapsed;
@@ -289,6 +332,7 @@ function reset(){
   zoneTime = 0; zoneBonus = 0; omegaSmooth = 0; frameDelta = 0; keyOmega = 0;
   trail = [];
   document.getElementById("result").classList.remove("show");
+  document.getElementById("cardPreview").classList.remove("show");
   hideBanner();
   updateNextLabel();
   updateHud();
@@ -315,13 +359,20 @@ function applyLang(){
   document.getElementById("foot").textContent = t().foot;
   document.getElementById("retryBtn").textContent = t().retry;
   document.getElementById("shareBtn").textContent = t().share;
+  document.getElementById("cardBtn").textContent = t().card;
+  document.getElementById("challengeBtn").textContent = t().challengeCopy;
+  var chip = document.getElementById("challengeChip");
+  if(challengePts > 0){ chip.textContent = t().challenge(challengePts); chip.classList.add("show"); }
+  else chip.classList.remove("show");
   updateNextLabel();
   updateHud();
 }
 function updateHud(){
   document.getElementById("score").firstChild.textContent = String(scorePts());
   document.getElementById("best").innerHTML =
-    spins().toFixed(1) + " " + t().spinsUnit + " ／ " + t().best + " <b>" + best + "</b>" + t().unit;
+    spins().toFixed(1) + " " + t().spinsUnit + " ／ " + t().best + " <b>" + best + "</b>" + t().unit +
+    (bestMeta && bestMeta.date ? " (" + bestMeta.date + ")" : "") +
+    " ／ " + t().todayPlays + " " + plays.count;
 }
 
 var bannerEl = document.getElementById("banner");
@@ -411,18 +462,27 @@ function rotateBy(d){
   frameDelta += d;
 }
 
+var lastResult = null;
 function gameOver(){
   playing = false;
   var pts = scorePts();
-  var isBest = pts > best;
-  if(isBest){ best = pts; localStorage.setItem("cspin-best-score", String(best)); }
   var zonePct = elapsed > 0 ? Math.round(zoneTime/elapsed*100) : 0;
+  lastResult = {pts:pts, spins:spins(), zone:zonePct, date:todayKey()};
+  plays.count++; localStorage.setItem("cspin-plays", JSON.stringify(plays));
+  var isBest = pts > best;
+  if(isBest){
+    best = pts; bestMeta = lastResult;
+    localStorage.setItem("cspin-best-score", String(best));
+    localStorage.setItem("cspin-best", JSON.stringify(bestMeta));
+  }
   document.getElementById("resultTitle").textContent = t().dropped;
   document.getElementById("resultNum").textContent = String(pts);
   document.getElementById("resultSub").textContent =
     (isBest && pts>0 ? t().newBest + " " : "") +
     spins().toFixed(1) + " " + t().spinsUnit + " ／ " + t().zoneRate + " " + zonePct + "% ／ " +
-    t().best + " " + best + t().unit;
+    t().best + " " + best + t().unit +
+    (challengePts>0 ? " ／ " + (pts>challengePts ? t().challengeWin(challengePts) : t().challengeLose(challengePts-pts+1)) : "");
+  renderScoreCard();
   document.getElementById("result").classList.add("show");
   document.getElementById("liveScore").textContent =
     t().dropped + " " + pts + t().unit + " " + spins().toFixed(1) + " " + t().spinsUnit;
@@ -430,13 +490,77 @@ function gameOver(){
 }
 
 document.getElementById("retryBtn").addEventListener("click", reset);
-document.getElementById("shareBtn").addEventListener("click", function(){
-  var text = t().shareText(scorePts(), spins().toFixed(1));
-  var url = location.href.split("#")[0];
+function resultData(){
+  return lastResult || {pts:scorePts(), spins:spins(), zone:0, date:todayKey()};
+}
+function renderScoreCard(){
+  var r = resultData();
+  var c = document.createElement("canvas"); c.width = 1200; c.height = 630;
+  var g = c.getContext("2d");
+  var grad = g.createLinearGradient(0,0,1200,630);
+  grad.addColorStop(0,"#0b1020"); grad.addColorStop(1,"#1a2247");
+  g.fillStyle = grad; g.fillRect(0,0,1200,630);
+  g.strokeStyle = "#ffd166"; g.lineWidth = 6; g.strokeRect(24,24,1152,582);
+  // C arc + ball motif
+  g.beginPath(); g.arc(950,315,150,0.65,2*Math.PI-0.65);
+  g.strokeStyle = "#ffd166"; g.lineWidth = 44; g.lineCap = "round"; g.stroke();
+  var bg = g.createRadialGradient(925,390,10,950,415,52);
+  bg.addColorStop(0,"#ffffff"); bg.addColorStop(0.4,"#9be7ff"); bg.addColorStop(1,"#1d7fd1");
+  g.beginPath(); g.arc(950,415,52,0,2*Math.PI); g.fillStyle = bg; g.fill();
+  g.fillStyle = "#4cc9f0"; g.font = "800 44px system-ui";
+  g.fillText(t().cardTitle, 70, 110);
+  g.fillStyle = "#ffd166"; g.font = "800 190px system-ui";
+  g.fillText(String(r.pts), 60, 320);
+  g.fillStyle = "#f4f6ff"; g.font = "700 52px system-ui";
+  g.fillText(r.spins.toFixed(1) + " " + t().spinsUnit + "  /  " + t().zoneRate + " " + r.zone + "%", 70, 410);
+  g.fillStyle = "#b9c2e8"; g.font = "600 36px system-ui";
+  g.fillText(t().best + " " + best + t().unit + "  /  " + r.date, 70, 478);
+  g.font = "600 32px system-ui";
+  g.fillText(t().cardSub, 70, 548);
+  var img = document.getElementById("cardPreview");
+  img.src = c.toDataURL("image/png");
+  img.alt = t().cardTitle + " " + r.pts + t().unit;
+  img.classList.add("show");
+  return c;
+}
+document.getElementById("cardBtn").addEventListener("click", function(){
+  var c = renderScoreCard();
+  var a = document.createElement("a");
+  a.href = c.toDataURL("image/png"); a.download = "c-spin-score.png"; a.click();
+  if(navigator.clipboard && window.ClipboardItem){
+    c.toBlob(function(b){ if(b) navigator.clipboard.write([new ClipboardItem({"image/png":b})]).catch(function(){}); });
+  }
+  showBanner(t().cardSaved, false, 1600);
+});
+document.getElementById("challengeBtn").addEventListener("click", function(){
+  var r = resultData();
+  var url = challengeUrl(r.pts, r.spins.toFixed(1));
+  var text = t().challengeText(r.pts, r.spins.toFixed(1));
   if(navigator.share){ navigator.share({title:"C SPIN", text:text, url:url}).catch(function(){}); }
   else if(navigator.clipboard){
-    navigator.clipboard.writeText(text + " " + url).then(function(){ showBanner(t().copied, false, 1600); });
+    navigator.clipboard.writeText(text + " " + url).then(function(){ showBanner(t().linkCopied, false, 1800); });
   }
+});
+document.getElementById("shareBtn").addEventListener("click", function(){
+  var r = resultData();
+  var text = t().challengeText(r.pts, r.spins.toFixed(1));
+  var url = challengeUrl(r.pts, r.spins.toFixed(1));
+  var c = renderScoreCard();
+  function fallback(){
+    if(navigator.share){ navigator.share({title:"C SPIN", text:text, url:url}).catch(function(){}); }
+    else if(navigator.clipboard){
+      navigator.clipboard.writeText(text + " " + url).then(function(){ showBanner(t().copied, false, 1600); });
+    }
+  }
+  if(navigator.share && navigator.canShare && c.toBlob){
+    c.toBlob(function(b){
+      if(!b){ fallback(); return; }
+      var file = new File([b], "c-spin-score.png", {type:"image/png"});
+      if(navigator.canShare({files:[file]})){
+        navigator.share({title:"C SPIN", text:text + " " + url, files:[file]}).catch(function(){});
+      } else fallback();
+    });
+  } else fallback();
 });
 document.getElementById("langBtn").addEventListener("click", function(){
   lang = lang==="ja" ? "en" : "ja";

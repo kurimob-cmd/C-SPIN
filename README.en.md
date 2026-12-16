@@ -11,3 +11,5 @@ Spin the C, keep the ball inside. How many spins can you survive?
 - Japanese / English toggle
 
 Single `index.html`, ready for GitHub Pages.
+
+- Score-card PNG, challenge link with your score (`?challenge=pts`), best record (score/spins/date) and today's play count saved in localStorage
