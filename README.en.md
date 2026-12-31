@@ -13,3 +13,4 @@ Spin the C, keep the ball inside. How many spins can you survive?
 Single `index.html`, ready for GitHub Pages.
 
 - Score-card PNG, challenge link with your score (`?challenge=pts`), best record (score/spins/date) and today's play count saved in localStorage
+- When a new version is available, an update notice appears at the bottom of the page. Tap "Update" to switch to the latest version.
